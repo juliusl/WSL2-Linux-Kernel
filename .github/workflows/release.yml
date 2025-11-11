@@ -1,0 +1,60 @@
+name: Build and Release WSL2 Kernel + Modules
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            flex \
+            bison \
+            libssl-dev \
+            bc \
+            dwarves \
+            cpio \
+            libncurses-dev \
+            lzop \
+            qemu-utils
+
+      - name: Prepare kernel configuration
+        run: |
+          cp Microsoft/config-wsl .config
+          scripts/config --module CONFIG_TARGET_CORE
+          scripts/config --module CONFIG_TCM_USER
+          scripts/config --enable CONFIG_SCSI
+          scripts/config --enable CONFIG_SCSI_COMMON
+          scripts/config --enable CONFIG_BLK_DEV
+          yes "" | make olddefconfig
+
+      - name: Build kernel and modules
+        run: |
+          make -j"$(nproc)"
+          sudo make INSTALL_MOD_PATH="$PWD/modules" modules_install
+
+      - name: Generate modules.vhdx
+        run: |
+          sudo ./Microsoft/scripts/gen_modules_vhdx.sh \
+            "$PWD/modules" "$(make -s kernelrelease)" "modules.vhdx"
+
+      - name: Upload release artifacts
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            arch/x86/boot/bzImage
+            modules.vhdx
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
